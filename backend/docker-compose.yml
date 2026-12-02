@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:19
+    container_name: connecte-campus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: campus
+      POSTGRES_PASSWORD: campus_dev_change_me
+      POSTGRES_DB: connecte_campus
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - campus_pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campus -d connecte_campus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  campus_pg:

@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Statut du compte. La vérification du statut étudiant arrive avec l'authentification.
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+}
+
+/// Profils décrits dans l'étude (section 4.2). Un compte peut cumuler plusieurs rôles.
+enum CampusRole {
+  STUDENT
+  TEACHER
+  ADMINISTRATION
+  COMMUNITY_MANAGER
+  SELLER
+  RECRUITER
+  MODERATOR
+  SUPER_ADMIN
+}
+
+model User {
+  id              String        @id @default(uuid()) @db.Uuid
+  email           String        @unique
+  passwordHash    String        @map("password_hash")
+  status          AccountStatus @default(PENDING_VERIFICATION)
+  emailVerifiedAt DateTime?     @map("email_verified_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  profile Profile?
+  roles   UserRole[]
+
+  @@map("users")
+}
+
+model UserRole {
+  userId    String     @map("user_id") @db.Uuid
+  role      CampusRole
+  grantedAt DateTime   @default(now()) @map("granted_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+  @@map("user_roles")
+}
+
+model Profile {
+  userId    String  @id @map("user_id") @db.Uuid
+  firstName String  @map("first_name")
+  lastName  String  @map("last_name")
+  phone     String?
+  /// Filière, renseignée pour personnaliser le tableau de bord.
+  program   String?
+  /// Niveau ou cycle.
+  level     String?
+  bio       String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
