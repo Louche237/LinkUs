@@ -1,21 +1,17 @@
 # Connecté le Campus — API
 
-Backend du MVP décrit dans l’étude stratégique : monolithe modulaire Node.js (NestJS) et PostgreSQL.
-
-Le périmètre de cette première base est celui du mois 2 de la feuille de route : environnement, base de données, et le modèle des comptes, rôles et profils. L’authentification, la bibliothèque académique et les actualités viennent ensuite.
+Backend du MVP décrit dans l’étude stratégique : monolithe modulaire Node.js (NestJS) et PostgreSQL (Prisma 7).
 
 ## Outils
 
-| Outil | Rôle | Version installée localement |
+| Outil | Rôle | Version / Emplacement |
 | --- | --- | --- |
 | Node.js | Runtime | 26 LTS, dans `~/.local/node` |
 | npm | Paquets | livré avec Node.js |
-| NestJS | Cadre de l’API | dépendances du projet |
-| Prisma | Accès PostgreSQL et migrations | dépendances du projet |
+| NestJS | Cadre de l’API | 12 (`@nestjs/*`) |
+| Prisma | Accès PostgreSQL et migrations | 7 (`prisma`, `@prisma/adapter-pg`) |
 | PostgreSQL | Base de données | 19, préfixe `~/.local/pgsql` |
 | Docker Compose | Autre façon de lancer PostgreSQL | `docker-compose.yml`, si Docker est installé |
-
-Les binaires sont dans l’espace utilisateur parce que l’installation système demande un mot de passe sudo. Pour les retrouver dans un nouveau terminal, le fichier `~/.bashrc` ajoute Node.js et PostgreSQL au `PATH`.
 
 ## Base locale
 
@@ -28,38 +24,54 @@ bash scripts/postgres-local.sh start
 bash scripts/postgres-local.sh stop
 ```
 
-Le mot de passe du rôle applicatif `campus` est dans `backend/.env` (non versionné). Le mot de passe du superutilisateur `postgres` est dans `~/.local/share/connecte-le-campus/superuser.password`.
-
 Avec Docker, à la place du cluster local :
 
 ```bash
 docker compose up -d
 ```
 
-Le mot de passe du fichier Compose est `campus_dev_change_me`. Alignez alors `DATABASE_URL` dans `.env`. N’utilisez pas les deux serveurs en même temps : ils prennent le même port.
-
 ## Lancer l’API
 
 ```bash
 cd backend
 npm install
-npx prisma migrate dev
+npm run prisma:deploy
+npm run prisma:seed
 npm run start:dev
 ```
 
-Santé de l’API et de la base : [http://127.0.0.1:3000/api/health](http://127.0.0.1:3000/api/health)
+- Santé de l’API et de la base : `http://127.0.0.1:3000/api/health`
+- Documentation interactive Swagger (hors production) : `http://127.0.0.1:3000/api/docs`
 
-## Modèle déjà créé
+## Modèle de données (PostgreSQL)
 
-- `users` : compte, mot de passe haché (colonne prête), statut
-- `user_roles` : rôles cumulables (étudiant, enseignant, administration, responsable de communauté, vendeur, recruteur, modérateur, superadministrateur)
-- `profiles` : identité, filière et niveau, pour le futur tableau de bord
+- **Identités & sécurité** : `users`, `user_roles`, `profiles`, `user_sessions`, `verification_tokens`
+- **Bibliothèque académique** : `academic_programs`, `academic_levels`, `academic_years`, `subjects`, `academic_documents`, `document_revisions`, `document_favorites`
+- **Actualités & événements** : `posts`, `campus_events`, `post_comments`, `post_reactions`
+- **Notifications** : `notifications`, `notification_preferences`
+- **Modération & audit** : `reports`, `audit_logs`
 
-## Suite prévue, dans l’ordre du MVP
+## Modules API implémentés
 
-1. Inscription, connexion, récupération d’accès, hachage des mots de passe
-2. Bibliothèque académique : documents, métadonnées, validation, téléchargement
-3. Actualités et événements
-4. Administration : utilisateurs, contenus, signalements
+1. **Authentification (`/api/auth`)** : inscription avec consentement (loi n° 2024/017), vérification e-mail, connexion JWT + rotation de refresh tokens (`user_sessions`), déconnexion, mot de passe oublié / réinitialisation.
+2. **Profils & tableau de bord (`/api/users`)** : lecture/mise à jour du profil, changement de mot de passe, tableau de bord personnalisé selon la filière et le niveau.
+3. **Bibliothèque académique (`/api/academic`)** : référentiels (filières, niveaux, années, matières), recherche multicritères, dépôt de fichiers sécurisé (`StorageService`, validation MIME/taille/SHA-256), workflow de validation (`OFFICIAL`, `TEACHER_VALIDATED`, `COMMUNITY`) avec historique (`document_revisions`), téléchargement, favoris.
+4. **Actualités & événements (`/api/news`, `/api/events`)** : fil d’actualité officiel et communautaire, commentaires, réactions, calendrier campus, diffusion de notifications sur les annonces officielles importantes.
+5. **Notifications (`/api/notifications`)** : boîte de réception, marquage lu/tout lu, préférences de réception.
+6. **Modération & administration (`/api/reports`, `/api/admin`)** : signalements utilisateurs, traitement modérateur, gestion des statuts et rôles utilisateurs, statistiques MVP et journaux d’audit.
 
-Marketplace, troc, communautés avancées, messagerie et opportunités restent après le MVP, comme le recommande l’étude.
+## Comptes de démonstration (seed dev)
+
+Mot de passe commun : `CampusDev2026!`
+- `admin@iaicameroun.cm` (`SUPER_ADMIN`, `ADMINISTRATION`)
+- `moderateur@iaicameroun.cm` (`MODERATOR`)
+- `enseignant@iaicameroun.cm` (`TEACHER`)
+- `etudiant@iaicameroun.cm` (`STUDENT`)
+
+## Vérification
+
+```bash
+npm run build
+npm run lint
+npm test
+```

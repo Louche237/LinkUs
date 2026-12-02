@@ -4,10 +4,9 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
-/// Statut du compte. La vérification du statut étudiant arrive avec l'authentification.
+/// Statut du compte. La vérification du statut étudiant ou email active le compte.
 enum AccountStatus {
   PENDING_VERIFICATION
   ACTIVE
@@ -26,17 +25,147 @@ enum CampusRole {
   SUPER_ADMIN
 }
 
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum Semester {
+  S1
+  S2
+}
+
+enum DocumentType {
+  CONTINUOUS_ASSESSMENT
+  NORMAL_SESSION
+  RETAKE_SESSION
+  ANSWER_KEY
+  COURSE_SUPPORT
+  REVISION_SHEET
+  TUTORIAL
+}
+
+enum ExamSession {
+  NONE
+  CC
+  NORMAL
+  RETAKE
+}
+
+/// Distinction visuelle entre documents officiels, validés par enseignant et communautaires (section 3.1).
+enum DocumentTrustLevel {
+  OFFICIAL
+  TEACHER_VALIDATED
+  COMMUNITY
+}
+
+enum DocumentStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum RevisionAction {
+  SUBMITTED
+  UPDATED
+  APPROVED
+  REJECTED
+  ARCHIVED
+  TRUST_CHANGED
+}
+
+enum NewsCategory {
+  ADMINISTRATION
+  PEDAGOGY
+  ASSOCIATION
+  CONFERENCE
+  EVENT
+  TECHNOLOGY
+  ANNOUNCEMENT
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  HIDDEN
+  ARCHIVED
+}
+
+enum EventType {
+  CONFERENCE
+  DEFENSE
+  WORKSHOP
+  DEADLINE
+  OTHER
+}
+
+enum ReactionType {
+  LIKE
+  USEFUL
+  CELEBRATE
+}
+
+enum NotificationType {
+  OFFICIAL_ANNOUNCEMENT
+  DOCUMENT_VALIDATED
+  DOCUMENT_REJECTED
+  REPORT_UPDATED
+  POST_COMMENT
+  EVENT_REMINDER
+  SYSTEM
+}
+
+enum ReportTargetType {
+  DOCUMENT
+  POST
+  COMMENT
+  USER
+}
+
+enum ReportReason {
+  INACCURATE_CONTENT
+  COPYRIGHT_VIOLATION
+  SPAM
+  HARASSMENT
+  INAPPROPRIATE
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
 model User {
   id              String        @id @default(uuid()) @db.Uuid
   email           String        @unique
   passwordHash    String        @map("password_hash")
   status          AccountStatus @default(PENDING_VERIFICATION)
   emailVerifiedAt DateTime?     @map("email_verified_at")
+  lastLoginAt     DateTime?     @map("last_login_at")
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
 
-  profile Profile?
-  roles   UserRole[]
+  profile                Profile?
+  roles                  UserRole[]
+  sessions               UserSession[]
+  verificationTokens     VerificationToken[]
+  authoredDocuments      AcademicDocument[]      @relation("DocumentAuthor")
+  validatedDocuments     AcademicDocument[]      @relation("DocumentValidator")
+  documentRevisions      DocumentRevision[]
+  favoriteDocuments      DocumentFavorite[]
+  posts                  Post[]
+  organizedEvents        CampusEvent[]
+  postComments           PostComment[]
+  postReactions          PostReaction[]
+  notifications          Notification[]
+  notificationPreference NotificationPreference?
+  submittedReports       Report[]                @relation("ReportSubmitter")
+  reviewedReports        Report[]                @relation("ReportReviewer")
+  auditLogs              AuditLog[]
 
   @@map("users")
 }
@@ -53,17 +182,331 @@ model UserRole {
 }
 
 model Profile {
-  userId    String  @id @map("user_id") @db.Uuid
-  firstName String  @map("first_name")
-  lastName  String  @map("last_name")
-  phone     String?
-  /// Filière, renseignée pour personnaliser le tableau de bord.
-  program   String?
-  /// Niveau ou cycle.
-  level     String?
-  bio       String?
+  userId           String    @id @map("user_id") @db.Uuid
+  firstName        String    @map("first_name")
+  lastName         String    @map("last_name")
+  phone            String?
+  matricule        String?   @unique
+  /// Libellé de filière, renseigné pour personnaliser le tableau de bord.
+  program          String?
+  /// Libellé de niveau ou cycle.
+  level            String?
+  programId        String?   @map("program_id") @db.Uuid
+  levelId          String?   @map("level_id") @db.Uuid
+  bio              String?
+  avatarUrl        String?   @map("avatar_url")
+  privacyConsentAt DateTime? @map("privacy_consent_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  academicProgram AcademicProgram? @relation(fields: [programId], references: [id], onDelete: SetNull)
+  academicLevel   AcademicLevel?   @relation(fields: [levelId], references: [id], onDelete: SetNull)
+
+  @@map("profiles")
+}
+
+model UserSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash String    @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ipAddress        String?   @map("ip_address")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@map("profiles")
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model VerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      TokenType
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("verification_tokens")
+}
+
+model AcademicProgram {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  subjects Subject[]
+  profiles Profile[]
+
+  @@map("academic_programs")
+}
+
+model AcademicLevel {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  cycle     String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  subjects Subject[]
+  profiles Profile[]
+
+  @@map("academic_levels")
+}
+
+model AcademicYear {
+  id        String   @id @default(uuid()) @db.Uuid
+  label     String   @unique
+  isCurrent Boolean  @default(false) @map("is_current")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  documents AcademicDocument[]
+
+  @@map("academic_years")
+}
+
+model Subject {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String
+  name      String
+  semester  Semester
+  programId String   @map("program_id") @db.Uuid
+  levelId   String   @map("level_id") @db.Uuid
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  program   AcademicProgram    @relation(fields: [programId], references: [id], onDelete: Restrict)
+  level     AcademicLevel      @relation(fields: [levelId], references: [id], onDelete: Restrict)
+  documents AcademicDocument[]
+
+  @@unique([code, programId, levelId])
+  @@index([programId, levelId, semester])
+  @@map("subjects")
+}
+
+model AcademicDocument {
+  id              String             @id @default(uuid()) @db.Uuid
+  title           String
+  description     String?
+  documentType    DocumentType       @map("document_type")
+  examSession     ExamSession        @default(NONE) @map("exam_session")
+  semester        Semester
+  trustLevel      DocumentTrustLevel @default(COMMUNITY) @map("trust_level")
+  status          DocumentStatus     @default(PENDING_REVIEW)
+  rejectionReason String?            @map("rejection_reason")
+  subjectId       String             @map("subject_id") @db.Uuid
+  academicYearId  String             @map("academic_year_id") @db.Uuid
+  authorId        String             @map("author_id") @db.Uuid
+  validatedById   String?            @map("validated_by_id") @db.Uuid
+  validatedAt     DateTime?          @map("validated_at")
+  fileName        String             @map("file_name")
+  storageKey      String             @map("storage_key")
+  mimeType        String             @map("mime_type")
+  fileSize        Int                @map("file_size")
+  checksumSha256  String             @map("checksum_sha256")
+  tags            String[]           @default([])
+  downloadCount   Int                @default(0) @map("download_count")
+  viewCount       Int                @default(0) @map("view_count")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  subject      Subject            @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  author       User               @relation("DocumentAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  validatedBy  User?              @relation("DocumentValidator", fields: [validatedById], references: [id], onDelete: SetNull)
+  revisions    DocumentRevision[]
+  favorites    DocumentFavorite[]
+
+  @@index([status, subjectId, academicYearId])
+  @@index([documentType, trustLevel])
+  @@index([authorId])
+  @@index([createdAt])
+  @@map("academic_documents")
+}
+
+model DocumentRevision {
+  id             String          @id @default(uuid()) @db.Uuid
+  documentId     String          @map("document_id") @db.Uuid
+  actorId        String          @map("actor_id") @db.Uuid
+  action         RevisionAction
+  previousStatus DocumentStatus? @map("previous_status")
+  newStatus      DocumentStatus? @map("new_status")
+  note           String?
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  document AcademicDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  actor    User             @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+  @@map("document_revisions")
+}
+
+model DocumentFavorite {
+  userId     String   @map("user_id") @db.Uuid
+  documentId String   @map("document_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document AcademicDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, documentId])
+  @@map("document_favorites")
+}
+
+model Post {
+  id             String       @id @default(uuid()) @db.Uuid
+  title          String
+  content        String
+  category       NewsCategory
+  isOfficial     Boolean      @default(false) @map("is_official")
+  isPinned       Boolean      @default(false) @map("is_pinned")
+  isImportant    Boolean      @default(false) @map("is_important")
+  status         PostStatus   @default(PUBLISHED)
+  externalLink   String?      @map("external_link")
+  mediaUrls      String[]     @default([]) @map("media_urls")
+  attachmentKeys String[]     @default([]) @map("attachment_keys")
+  authorId       String       @map("author_id") @db.Uuid
+  publishedAt    DateTime?    @map("published_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  author    User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  event     CampusEvent?
+  comments  PostComment[]
+  reactions PostReaction[]
+
+  @@index([status, category, publishedAt])
+  @@index([isPinned, publishedAt])
+  @@map("posts")
+}
+
+model CampusEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  eventType   EventType @map("event_type")
+  location    String?
+  startsAt    DateTime  @map("starts_at")
+  endsAt      DateTime? @map("ends_at")
+  isOfficial  Boolean   @default(false) @map("is_official")
+  postId      String?   @unique @map("post_id") @db.Uuid
+  organizerId String    @map("organizer_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  post      Post? @relation(fields: [postId], references: [id], onDelete: SetNull)
+  organizer User  @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+
+  @@index([startsAt, eventType])
+  @@map("campus_events")
+}
+
+model PostComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  content   String
+  isHidden  Boolean  @default(false) @map("is_hidden")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([postId, createdAt])
+  @@map("post_comments")
+}
+
+model PostReaction {
+  postId    String       @map("post_id") @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  type      ReactionType @default(LIKE)
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([postId, userId])
+  @@map("post_reactions")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String
+  body      String
+  link      String?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  userId                String   @id @map("user_id") @db.Uuid
+  officialAnnouncements Boolean  @default(true) @map("official_announcements")
+  academicUpdates       Boolean  @default(true) @map("academic_updates")
+  eventReminders        Boolean  @default(true) @map("event_reminders")
+  commentReplies        Boolean  @default(true) @map("comment_replies")
+  emailDigest           Boolean  @default(false) @map("email_digest")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+model Report {
+  id             String           @id @default(uuid()) @db.Uuid
+  reporterId     String           @map("reporter_id") @db.Uuid
+  targetType     ReportTargetType @map("target_type")
+  targetId       String           @map("target_id") @db.Uuid
+  reason         ReportReason
+  details        String?
+  status         ReportStatus     @default(OPEN)
+  reviewedById   String?          @map("reviewed_by_id") @db.Uuid
+  resolutionNote String?          @map("resolution_note")
+  resolvedAt     DateTime?        @map("resolved_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  reporter   User  @relation("ReportSubmitter", fields: [reporterId], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, targetType, createdAt])
+  @@index([targetType, targetId])
+  @@map("reports")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
 }
